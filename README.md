@@ -6,14 +6,57 @@ This service runs entirely on your local machine using state-of-the-art open-sou
 
 ---
 
-## 🛠️ Technology Stack & AI Models
+## 🛠️ AI Models Specification & Resource Constraints
 
-The backend is built with the following core components:
-1. **FastAPI**: A high-performance web framework for Python to expose REST endpoints.
-2. **Faster-Whisper (`base` model)**: Re-implementation of OpenAI's Whisper model using CTranslate2, yielding fast, word-level audio transcriptions and millisecond-accurate timestamps.
-3. **Pyannote Speaker Diarization 3.1**: Identifies who spoke when in the audio timeline to support false start excision across individual speaker turns.
-4. **Silero VAD (Voice Activity Detection)**: A robust, low-latency neural network that detects active voice frames to identify silent intervals / dead air.
-5. **FFmpeg & FFProbe**: Handles lossless video/audio segment slicing and concatenations.
+The backend uses a pipeline of local deep learning models. Below are the hardware specifications, memory requirements, and runtime constraints for each model:
+
+### 1. Faster-Whisper (Speech-to-Text & Word Alignment)
+* **Model Size / Weight Class**: `base` model (approx. 74M parameters).
+* **Disk Footprint**: ~140 MB (automatically downloaded to the cache directory on first execution).
+* **Precision Format**: 
+  * `float16` when running on Nvidia CUDA GPU.
+  * `int8` when running on CPU (quantized for optimized local latency).
+* **Hardware & VRAM Requirements**:
+  * **VRAM**: < 500 MB (GPU/CUDA mode).
+  * **RAM**: ~200 MB (CPU mode).
+* **Runtime Constraints**:
+  * Optimized for English transcription by default.
+  * Outputs word-level timestamps with millisecond accuracy.
+  * Highly dependent on audio quality; excessive background noise can lead to word deletion or transcription drift.
+
+### 2. Pyannote Speaker Diarization 3.1 (Speaker Identification)
+* **Model Class**: `pyannote/speaker-diarization-3.1` (requires underlying `pyannote/segmentation-3.0` weights).
+* **Disk Footprint**: ~100 MB.
+* **Precision Format**: `float32` standard torch execution.
+* **Hardware & VRAM Requirements**:
+  * **VRAM**: ~1.5 GB (GPU/CUDA mode).
+  * **RAM**: ~1.2 GB (CPU mode).
+  * Diarization runs slower on standard CPUs. A dedicated GPU is highly recommended for videos longer than 5 minutes.
+* **Runtime & Operational Constraints**:
+  * **Hugging Face Token Required**: You must agree to the user license agreements on both model cards (`speaker-diarization-3.1` and `segmentation-3.0`) and set your `HF_TOKEN` in the `.env` file.
+  * **No Internet Fallback**: If the `HF_TOKEN` is missing or invalid, the pipeline falls back to single-speaker mode (`SPEAKER_00`).
+  * **Diarization Resolution**: Resolves speaker overlap down to 200ms segments.
+
+### 3. Silero VAD (Voice Activity Detection)
+* **Model Class**: `silero-vad` (Version 4/5 neural model).
+* **Parameters**: ~1.8M parameters (highly optimized).
+* **Disk Footprint**: ~5 MB.
+* **Hardware & VRAM Requirements**:
+  * **VRAM**: < 50 MB.
+  * **RAM**: < 50 MB.
+  * Near-zero CPU overhead; runs efficiently on any host system.
+* **Runtime & Operational Constraints**:
+  * Processes audio in 512, 1024, or 1536 sample frames.
+  * Input is automatically downsampled to 16,000Hz mono WAV.
+  * Used to detect "dead air" / silences. High ambient noise or continuous background hums might prevent the VAD from identifying silence blocks (mitigated by setting a conservative `0.5s` threshold).
+
+### 4. FFmpeg / FFProbe (Multimedia Slicing & Concatenation)
+* **Type**: Native binaries (Windows executable or Linux binary).
+* **Hardware Requirements**: CPU-bound, multi-threaded lossless stream copying (`-c copy`).
+* **Disk Footprint**: ~80 MB.
+* **Runtime Constraints**:
+  * **Lossless Slicing**: Slices and stitches the video stream directly without re-encoding (no rendering delay).
+  * **Keyframes constraint**: Lossless cutting cuts on the nearest I-frame (keyframe). A slight drift (<100ms) can occur depending on the keyframe interval of the uploaded MP4.
 
 ---
 
